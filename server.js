@@ -1,0 +1,145 @@
+// server.js
+require('dotenv').config();
+const express = require('express');
+const bcrypt = require('bcrypt');
+const jwt = require('jsonwebtoken');
+const cors = require('cors');
+const crypto = require('crypto');
+const db = require('./db');
+
+const app = express();
+const JWT_SECRET = process.env.JWT_SECRET || 'change-me';
+const PORT = process.env.PORT || 3000;
+
+app.use(cors());
+app.use(express.json({ limit: '5mb' }));
+app.use(express.static('public'));
+
+// ===== Проверка токена =====
+function auth(req, res, next) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+  if (!token) return res.status(401).json({ error: 'Нет токена' });
+  try {
+    req.user = jwt.verify(token, JWT_SECRET);
+    next();
+  } catch {
+    res.status(401).json({ error: 'Токен недействителен' });
+  }
+}
+
+// ===== Регистрация =====
+app.post('/api/register', async (req, res) => {
+  const { name, email, password, level, goal } = req.body;
+  if (!name || !email || !password)
+    return res.status(400).json({ error: 'Заполните все поля' });
+  if (password.length < 4)
+    return res.status(400).json({ error: 'Пароль слишком короткий' });
+
+  const exists = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+  if (exists) return res.status(400).json({ error: 'Email уже занят' });
+
+  const hash = await bcrypt.hash(password, 10);
+  const id = crypto.randomUUID();
+
+  db.prepare(`
+    INSERT INTO users (id, name, email, password_hash, level, goal, last_seen)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(id, name, email, hash, level || 'A1', goal || 20, new Date().toISOString());
+
+  const token = jwt.sign({ id }, JWT_SECRET, { expiresIn: '30d' });
+  res.json({ token, user: { id, name, email, level, goal } });
+});
+
+// ===== Вход =====
+app.post('/api/login', async (req, res) => {
+  const { email, password } = req.body;
+  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  if (!user) return res.status(401).json({ error: 'Неверный email или пароль' });
+
+  const ok = await bcrypt.compare(password, user.password_hash);
+  if (!ok) return res.status(401).json({ error: 'Неверный email или пароль' });
+
+  db.prepare('UPDATE users SET last_seen = ? WHERE id = ?')
+    .run(new Date().toISOString(), user.id);
+
+  const token = jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: '30d' });
+  res.json({
+    token,
+    user: {
+      id: user.id, name: user.name, email: user.email,
+      level: user.level, goal: user.goal, avatar: user.avatar,
+      xp: user.xp, streak: user.streak
+    }
+  });
+});
+
+// ===== Получить свой профиль =====
+app.get('/api/me', auth, (req, res) => {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  if (!user) return res.status(404).json({ error: 'Не найден' });
+  delete user.password_hash;
+  user.data = JSON.parse(user.data || '{}');
+  res.json(user);
+});
+
+// ===== Сохранить прогресс =====
+app.post('/api/me', auth, (req, res) => {
+  const { name, level, goal, avatar, xp, streak, data } = req.body;
+  db.prepare(`
+    UPDATE users SET
+      name = COALESCE(?, name),
+      level = COALESCE(?, level),
+      goal = COALESCE(?, goal),
+      avatar = COALESCE(?, avatar),
+      xp = COALESCE(?, xp),
+      streak = COALESCE(?, streak),
+      data = COALESCE(?, data),
+      last_seen = ?
+    WHERE id = ?
+  `).run(
+    name, level, goal, avatar, xp, streak,
+    data ? JSON.stringify(data) : null,
+    new Date().toISOString(),
+    req.user.id
+  );
+  res.json({ ok: true });
+});
+
+// ===== Админка =====
+app.get('/api/admin/users', (req, res) => {
+  if (req.headers['x-admin-key'] !== process.env.ADMIN_KEY)
+    return res.status(403).json({ error: 'Доступ запрещён' });
+  const users = db.prepare(`
+    SELECT id, name, email, level, goal, xp, streak, created_at, last_seen
+    FROM users ORDER BY created_at DESC
+  `).all();
+  res.json(users);
+});
+
+app.get('/api/admin/stats', (req, res) => {
+  if (req.headers['x-admin-key'] !== process.env.ADMIN_KEY)
+    return res.status(403).json({ error: 'Доступ запрещён' });
+  const total = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
+  const active7 = db.prepare(`
+    SELECT COUNT(*) as c FROM users
+    WHERE last_seen >= datetime('now', '-7 days')
+  `).get().c;
+  const active1 = db.prepare(`
+    SELECT COUNT(*) as c FROM users
+    WHERE last_seen >= datetime('now', '-1 day')
+  `).get().c;
+  const newToday = db.prepare(`
+    SELECT COUNT(*) as c FROM users
+    WHERE created_at >= datetime('now', '-1 day')
+  `).get().c;
+  res.json({ total, active7, active1, newToday });
+});
+
+// ===== Удалить аккаунт =====
+app.delete('/api/me', auth, (req, res) => {
+  db.prepare('DELETE FROM users WHERE id = ?').run(req.user.id);
+  res.json({ ok: true });
+});
+
+app.listen(PORT, () => console.log(`✅ Сервер: http://localhost:${PORT}`));
