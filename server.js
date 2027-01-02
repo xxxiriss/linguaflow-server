@@ -83,6 +83,38 @@ app.get('/api/me', auth, (req, res) => {
   res.json(user);
 });
 
+const crypto = require('crypto');
+const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
+
+function verifyTelegramAuth(data) {
+  const { hash, ...rest } = data;
+  if (!hash || !BOT_TOKEN) return false;
+  const checkString = Object.keys(rest).sort().map(k => `${k}=${rest[k]}`).join('\n');
+  const secretKey = crypto.createHash('sha256').update(BOT_TOKEN).digest();
+  const hmac = crypto.createHmac('sha256', secretKey).update(checkString).digest('hex');
+  const age = Date.now() / 1000 - Number(rest.auth_date || 0);
+  if (age > 86400) return false;
+  return hmac === hash;
+}
+
+app.post('/api/telegram/login', async (req, res) => {
+  const tg = req.body;
+  if (!verifyTelegramAuth(tg)) return res.status(401).json({ error: 'Неверная подпись Telegram' });
+
+  let user = await db.findUserByTelegramId(tg.id);
+  if (!user) {
+    user = await db.createUser({
+      telegramId: tg.id,
+      name: [tg.first_name, tg.last_name].filter(Boolean).join(' ') || tg.username || 'User',
+      username: tg.username || null,
+      email: null,
+      avatar: tg.photo_url || null,
+      level: 'A1', goal: 20, xp: 0, streak: 0, data: {}
+    });
+  }
+  const token = jwt.sign({ userId: user.id }, process.env.JWT_SECRET, { expiresIn: '30d' });
+  res.json({ token, user });
+});
 // ===== Сохранить прогресс =====
 app.post('/api/me', auth, (req, res) => {
   const { name, level, goal, avatar, xp, streak, data } = req.body;

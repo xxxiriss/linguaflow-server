@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
+  <script async src="https://telegram.org/js/telegram-widget.js?22" data-telegram-login="linguaflowengbot" data-size="large" data-radius="20" data-request-access="write" data-onauth="onTelegramAuth(user)" data-userpic="true"></script><script async src="https://telegram.org/js/telegram-widget.js?22" data-telegram-login="YOUR_BOT_USERNAME" data-size="large" data-radius="20" data-request-access="write" data-onauth="onTelegramAuth(user)" data-userpic="true"></script>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes">
   <meta name="theme-color" content="#3b82f6">
@@ -257,39 +258,23 @@
 <div id="app">
 
   <!-- ===== AUTH SCREEN ===== -->
-  <div id="auth-screen" class="modal-overlay" style="position:fixed;inset:0;z-index:2000;">
-    <div class="modal" id="auth-modal">
-      <h2 style="font-size:1.8rem;font-weight:800;color:var(--primary);margin-bottom:8px;">LinguaFlow</h2>
-      <p class="text-muted mb-4">Умный тренажёр английского языка</p>
+<div id="auth-screen" class="modal-overlay" style="position:fixed;inset:0;z-index:2000;">
+  <div class="modal" id="auth-modal" style="text-align:center;">
+    <h2 style="font-size:1.8rem;font-weight:800;color:var(--primary);margin-bottom:8px;">LinguaFlow</h2>
+    <p class="text-muted mb-4">Умный тренажёр английского языка</p>
 
-      <div class="flex gap-2 mb-4">
-        <button id="tab-login" class="btn btn-primary btn-sm" style="flex:1;">Вход</button>
-        <button id="tab-register" class="btn btn-outline btn-sm" style="flex:1;">Регистрация</button>
-      </div>
+    <p class="text-sm text-muted mb-3">Войдите через Telegram — это быстро и безопасно</p>
 
-      <form id="login-form" class="flex-col gap-3">
-        <div><label>Email</label><input type="email" id="login-email" placeholder="you@example.com" required autocomplete="email"></div>
-        <div><label>Пароль</label><input type="password" id="login-password" placeholder="••••••••" required autocomplete="current-password"></div>
-        <button type="submit" class="btn btn-primary btn-block mt-2">Войти</button>
-        <p class="text-sm text-muted text-center mt-2">Нет аккаунта? <a href="#" id="go-register" style="color:var(--primary);font-weight:600;">Зарегистрироваться</a></p>
-      </form>
+    <div id="telegram-login-container" class="flex justify-center mb-3"></div>
 
-      <form id="register-form" class="flex-col gap-3 hidden">
-        <div><label>Имя</label><input type="text" id="reg-name" placeholder="Как вас зовут?" required autocomplete="name"></div>
-        <div><label>Email</label><input type="email" id="reg-email" placeholder="you@example.com" required autocomplete="email"></div>
-        <div><label>Пароль</label><input type="password" id="reg-password" placeholder="Минимум 4 символа" required minlength="4" autocomplete="new-password"></div>
-        <div><label>Уровень английского</label>
-          <select id="reg-level"><option value="A1">A1 Beginner</option><option value="A2">A2 Elementary</option><option value="B1">B1 Intermediate</option><option value="B2">B2 Upper-Intermediate</option></select>
-        </div>
-        <div><label>Ежедневная цель (слов)</label>
-          <select id="reg-goal"><option value="10">10 слов</option><option value="20" selected>20 слов</option><option value="30">30 слов</option></select>
-        </div>
-        <button type="submit" class="btn btn-primary btn-block mt-2">Создать аккаунт</button>
-        <p class="text-sm text-muted text-center mt-2">Уже есть аккаунт? <a href="#" id="go-login" style="color:var(--primary);font-weight:600;">Войти</a></p>
-      </form>
+    <div id="tg-fallback" class="hidden">
+      <p class="text-sm text-muted mb-2">Не удалось загрузить виджет Telegram.</p>
+      <a id="tg-direct-link" class="btn btn-primary btn-block" target="_blank" rel="noopener">Открыть Telegram</a>
     </div>
-  </div>
 
+    <p class="text-xs text-muted mt-4">Нажимая «Войти», вы соглашаетесь с правилами сервиса.</p>
+  </div>
+</div>
   <!-- ===== DASHBOARD ===== -->
   <div id="dashboard-screen" class="dashboard hidden">
 
@@ -1134,7 +1119,8 @@ function renderDailyQuests(user) {
 
 function renderProfile(user) {
   document.getElementById('profile-name').textContent = user.name;
-  document.getElementById('profile-email').textContent = user.email;
+  document.getElementById('profile-email').textContent =
+  user.username ? '@' + user.username : (user.email || 'Telegram-аккаунт');
   document.getElementById('profile-level-badge').textContent = `Уровень: ${user.level} · Цель: ${user.goal} слов/день`;
   const avatarEl = document.getElementById('profile-avatar');
   if (user.avatar && user.avatar.startsWith('data:')) avatarEl.innerHTML = `<img src="${user.avatar}" style="width:100%;height:100%;object-fit:cover;">`;
@@ -1410,34 +1396,39 @@ function fireConfetti() {
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
-  const tabLogin = document.getElementById('tab-login');
-  const tabRegister = document.getElementById('tab-register');
-  const loginForm = document.getElementById('login-form');
-  const registerForm = document.getElementById('register-form');
-  tabLogin.addEventListener('click', () => { tabLogin.classList.add('btn-primary'); tabLogin.classList.remove('btn-outline'); tabRegister.classList.add('btn-outline'); tabRegister.classList.remove('btn-primary'); loginForm.classList.remove('hidden'); registerForm.classList.add('hidden'); });
-  tabRegister.addEventListener('click', () => { tabRegister.classList.add('btn-primary'); tabRegister.classList.remove('btn-outline'); tabLogin.classList.add('btn-outline'); tabLogin.classList.remove('btn-primary'); registerForm.classList.remove('hidden'); loginForm.classList.add('hidden'); });
-  document.getElementById('go-register').addEventListener('click', (e) => { e.preventDefault(); tabRegister.click(); });
-  document.getElementById('go-login').addEventListener('click', (e) => { e.preventDefault(); tabLogin.click(); });
+  // === Telegram Login ===
+const TG_BOT_USERNAME = 'linguaflowengbot'; // без @
 
-  loginForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    try {
-      await loginUser(document.getElementById('login-email').value.trim(), document.getElementById('login-password').value);
-      setCurrentUser(await loadCurrentUser());
-      showToast('Добро пожаловать!', 'success');
-      renderAll();
-    } catch (err) { showToast(err.message, 'error'); }
-  });
+window.onTelegramAuth = async function(user) {
+  try {
+    const res = await fetch(API_URL + '/api/telegram/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(user)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Ошибка входа через Telegram');
 
-  registerForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    try {
-      await registerUser({ name: document.getElementById('reg-name').value.trim(), email: document.getElementById('reg-email').value.trim(), password: document.getElementById('reg-password').value, level: document.getElementById('reg-level').value, goal: document.getElementById('reg-goal').value });
-      setCurrentUser(await loadCurrentUser());
-      showToast('Аккаунт создан!', 'success');
-      renderAll();
-    } catch (err) { showToast(err.message, 'error'); }
-  });
+    authToken = data.token;
+    localStorage.setItem('lf_token', data.token);
+    setCurrentUser(await loadCurrentUser());
+    showToast('Добро пожаловать, ' + (user.first_name || 'друг') + '!', 'success');
+    renderAll();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+};
+
+// fallback, если виджет не загрузился
+window.addEventListener('load', () => {
+  setTimeout(() => {
+    const c = document.getElementById('telegram-login-container');
+    if (c && c.children.length === 0) {
+      document.getElementById('tg-fallback').classList.remove('hidden');
+      document.getElementById('tg-direct-link').href = 'https://t.me/' + TG_BOT_USERNAME;
+    }
+  }, 2500);
+});
 
   document.getElementById('logout-btn').addEventListener('click', () => { logoutUser(); renderAll(); });
 
