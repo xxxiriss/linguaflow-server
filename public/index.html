@@ -555,17 +555,39 @@ window.onTelegramAuth = async function(user) {
   }
 };
 
-// fallback, если виджет не загрузился
+// Переносим кнопку Telegram внутрь контейнера + fallback
 window.addEventListener('load', () => {
+  const container = document.getElementById('telegram-login-container');
+
+  // виджет создаёт iframe[id^="telegram-login-"] и кидает его в body
+  const moveWidget = () => {
+    const iframe = document.querySelector('iframe[id^="telegram-login-"]');
+    if (iframe && container && iframe.parentElement !== container) {
+      container.appendChild(iframe);
+      document.getElementById('tg-fallback').classList.add('hidden');
+      return true;
+    }
+    return false;
+  };
+
+  if (!moveWidget()) {
+    const obs = new MutationObserver(() => {
+      if (moveWidget()) obs.disconnect();
+    });
+    obs.observe(document.body, { childList: true });
+    setTimeout(() => obs.disconnect(), 10000);
+  }
+
+  // если через 8 секунд так и не появилось — показываем fallback
   setTimeout(() => {
-    const c = document.getElementById('telegram-login-container');
-    if (c && c.children.length === 0) {
+    const iframe = document.querySelector('iframe[id^="telegram-login-"]');
+    if (!iframe) {
       document.getElementById('tg-fallback').classList.remove('hidden');
       document.getElementById('tg-direct-link').href = 'https://t.me/' + TG_BOT_USERNAME;
     }
   }, 8000);
 });
-
+  
 async function api(path, options = {}) {
   const res = await fetch(API_URL + path, {
     ...options,
