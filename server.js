@@ -9,6 +9,7 @@ const db = require('./db');
 
 const app = express();
 const JWT_SECRET = process.env.JWT_SECRET || 'change-me';
+const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const PORT = process.env.PORT || 3000;
 
 app.use(cors());
@@ -21,7 +22,9 @@ function auth(req, res, next) {
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
   if (!token) return res.status(401).json({ error: 'Нет токена' });
   try {
-    req.user = jwt.verify(token, JWT_SECRET);
+    // в токене может быть { id } (старые) или { userId } (telegram) — приводим к одному
+    const payload = jwt.verify(token, JWT_SECRET);
+    req.user = { id: payload.id || payload.userId };
     next();
   } catch {
     res.status(401).json({ error: 'Токен недействителен' });
@@ -51,7 +54,7 @@ app.post('/api/register', async (req, res) => {
   res.json({ token, user: { id, name, email, level, goal } });
 });
 
-// ===== Вход =====
+// ===== Вход по email/паролю (оставлен на всякий случай) =====
 app.post('/api/login', async (req, res) => {
   const { email, password } = req.body;
   const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
@@ -83,38 +86,75 @@ app.get('/api/me', auth, (req, res) => {
   res.json(user);
 });
 
-const crypto = require('crypto');
-const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
-
+// ===== Telegram Login =====
 function verifyTelegramAuth(data) {
   const { hash, ...rest } = data;
   if (!hash || !BOT_TOKEN) return false;
-  const checkString = Object.keys(rest).sort().map(k => `${k}=${rest[k]}`).join('\n');
+
+  const checkString = Object.keys(rest)
+    .sort()
+    .map(k => `${k}=${rest[k]}`)
+    .join('\n');
+
   const secretKey = crypto.createHash('sha256').update(BOT_TOKEN).digest();
   const hmac = crypto.createHmac('sha256', secretKey).update(checkString).digest('hex');
+
   const age = Date.now() / 1000 - Number(rest.auth_date || 0);
   if (age > 86400) return false;
+
   return hmac === hash;
 }
 
 app.post('/api/telegram/login', async (req, res) => {
-  const tg = req.body;
-  if (!verifyTelegramAuth(tg)) return res.status(401).json({ error: 'Неверная подпись Telegram' });
+  try {
+    const tg = req.body;
+    if (!verifyTelegramAuth(tg)) {
+      return res.status(401).json({ error: 'Неверная подпись Telegram' });
+    }
 
-  let user = await db.findUserByTelegramId(tg.id);
-  if (!user) {
-    user = await db.createUser({
-      telegramId: tg.id,
-      name: [tg.first_name, tg.last_name].filter(Boolean).join(' ') || tg.username || 'User',
-      username: tg.username || null,
-      email: null,
-      avatar: tg.photo_url || null,
-      level: 'A1', goal: 20, xp: 0, streak: 0, data: {}
-    });
+    const tgId = String(tg.id);
+    let user = db.prepare('SELECT * FROM users WHERE telegram_id = ?').get(tgId);
+
+    if (!user) {
+      const id = crypto.randomUUID();
+      const name = [tg.first_name, tg.last_name].filter(Boolean).join(' ') || tg.username || 'User';
+      // email в таблице NOT NULL UNIQUE — кладём заглушку
+      const email = `tg_${tgId}@telegram.local`;
+      const now = new Date().toISOString();
+
+      db.prepare(`
+        INSERT INTO users (id, name, email, password_hash, level, goal, avatar,
+                           xp, streak, telegram_id, username, last_seen)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(id, name, email, '', 'A1', 20, tg.photo_url || null,
+             0, 0, tgId, tg.username || null, now);
+
+      user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+    } else {
+      db.prepare(`
+        UPDATE users SET name = COALESCE(?, name), avatar = COALESCE(?, avatar),
+                         username = COALESCE(?, username), last_seen = ?
+        WHERE id = ?
+      `).run(
+        [tg.first_name, tg.last_name].filter(Boolean).join(' ') || null,
+        tg.photo_url || null,
+        tg.username || null,
+        new Date().toISOString(),
+        user.id
+      );
+      user = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+    }
+
+    const token = jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: '30d' });
+    delete user.password_hash;
+    user.data = JSON.parse(user.data || '{}');
+    res.json({ token, user });
+  } catch (e) {
+    console.error('Telegram login error:', e);
+    res.status(500).json({ error: 'Ошибка сервера' });
   }
-  const token = jwt.sign({ userId: user.id }, process.env.JWT_SECRET, { expiresIn: '30d' });
-  res.json({ token, user });
 });
+
 // ===== Сохранить прогресс =====
 app.post('/api/me', auth, (req, res) => {
   const { name, level, goal, avatar, xp, streak, data } = req.body;

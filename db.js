@@ -10,6 +10,8 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
+    telegram_id TEXT UNIQUE,
+    username TEXT
     email TEXT UNIQUE NOT NULL,
     password_hash TEXT NOT NULL,
     level TEXT DEFAULT 'A1',
@@ -22,6 +24,15 @@ db.exec(`
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     last_seen TEXT
   );
+  // миграция: добавить колонки, если их ещё нет
+const cols = db.prepare("PRAGMA table_info(users)").all().map(c => c.name);
+if (!cols.includes('telegram_id')) {
+  db.exec('ALTER TABLE users ADD COLUMN telegram_id TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_telegram_id ON users(telegram_id)');
+}
+if (!cols.includes('username')) {
+  db.exec('ALTER TABLE users ADD COLUMN username TEXT');
+}
 `);
 
 module.exports = db;
